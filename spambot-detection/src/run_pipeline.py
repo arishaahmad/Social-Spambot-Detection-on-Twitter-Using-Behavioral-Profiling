@@ -22,7 +22,11 @@ import sys
 import time
 from pathlib import Path
 
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
 import pandas as pd
+import seaborn as sns
 
 from . import CLASSIFY_DIR, EDA_DIR, EXTRA_SEEDS, PROCESSED_DIR, RANDOM_SEED
 from .arm import run_arm_phase
@@ -48,6 +52,77 @@ def _load_or_build_dataset() -> pd.DataFrame:
     if cached.exists():
         return pd.read_parquet(cached)
     return build_dataset(save=True)
+
+
+# ---------------------------------------------------------------------------
+# EDA plot helpers
+# ---------------------------------------------------------------------------
+
+_CLASS_ORDER  = ["GEN", "SOC", "TRD", "FAK"]
+_CLASS_COLORS = {"GEN": "#4C72B0", "SOC": "#DD8452", "TRD": "#55A868", "FAK": "#C44E52"}
+_NUMERIC_COLS = [
+    "followers_count", "friends_count", "statuses_count",
+    "favourites_count", "listed_count", "account_age_days",
+    "follower_friend_ratio", "statuses_per_day",
+]
+_BINARY_COLS = ["verified", "has_profile_image", "has_description", "has_url"]
+
+
+def _plot_numeric_distributions(df: pd.DataFrame) -> None:
+    clip_pct = 0.99
+    plot_df = df[_NUMERIC_COLS + ["class"]].copy()
+    for col in _NUMERIC_COLS:
+        cap = plot_df[col].quantile(clip_pct)
+        plot_df[col] = plot_df[col].clip(upper=cap)
+
+    fig, axes = plt.subplots(2, 4, figsize=(16, 7))
+    axes = axes.flatten()
+    for ax, col in zip(axes, _NUMERIC_COLS):
+        sns.kdeplot(
+            data=plot_df, x=col, hue="class",
+            hue_order=_CLASS_ORDER,
+            palette=_CLASS_COLORS,
+            ax=ax, linewidth=1.8,
+            warn_singular=False,
+        )
+        ax.set_title(col, fontsize=9)
+        ax.set_xlabel("")
+        ax.set_ylabel("Density", fontsize=8)
+        ax.tick_params(labelsize=7)
+        legend = ax.get_legend()
+        if legend:
+            legend.set_title("Class")
+            plt.setp(legend.get_texts(), fontsize=7)
+            plt.setp(legend.get_title(), fontsize=7)
+    fig.suptitle("Numeric Feature Distributions by Class\n(clipped at 99th percentile)", fontsize=12)
+    fig.tight_layout()
+    fig.savefig(EDA_DIR / "numeric_distributions.png", dpi=150, bbox_inches="tight")
+    plt.close(fig)
+
+
+def _plot_binary_rates(df: pd.DataFrame) -> None:
+    rates = (
+        df.groupby("class")[_BINARY_COLS]
+        .mean()
+        .loc[_CLASS_ORDER]
+        .reset_index()
+        .melt(id_vars="class", var_name="feature", value_name="rate")
+    )
+    fig, ax = plt.subplots(figsize=(9, 5))
+    sns.barplot(
+        data=rates, x="feature", y="rate", hue="class",
+        hue_order=_CLASS_ORDER,
+        palette=_CLASS_COLORS,
+        ax=ax,
+    )
+    ax.set_ylim(0, 1.05)
+    ax.set_ylabel("Proportion with flag = 1")
+    ax.set_xlabel("")
+    ax.set_title("Binary Profile Flags by Class")
+    ax.legend(title="Class", bbox_to_anchor=(1.01, 1), loc="upper left")
+    fig.tight_layout()
+    fig.savefig(EDA_DIR / "binary_rates.png", dpi=150, bbox_inches="tight")
+    plt.close(fig)
 
 
 # ---------------------------------------------------------------------------
@@ -87,6 +162,10 @@ def phase_1_eda() -> pd.DataFrame:
 
     # correlation matrix
     df[numeric_cols].corr().to_csv(EDA_DIR / "correlation_matrix.csv")
+
+    # plots
+    _plot_numeric_distributions(df)
+    _plot_binary_rates(df)
 
     print(f"\nEDA artifacts saved to {EDA_DIR}.")
     return df
