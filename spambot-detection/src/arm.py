@@ -160,6 +160,22 @@ def mine_rules(
     ).reset_index(drop=True)
 
 
+def _antecedent_matches(X_discrete: pd.DataFrame, antecedent: frozenset) -> pd.Series:
+    """Vectorized row-match for an antecedent itemset.
+
+    Each item is a string like 'followers_count_low' or 'verified_1'.
+    We split on the last underscore to get the column name, then check
+    equality — no row-by-row Python iteration needed.
+    """
+    mask = pd.Series(True, index=X_discrete.index)
+    for item in antecedent:
+        feature, bin_label = _split_item(item)
+        if feature not in X_discrete.columns:
+            return pd.Series(False, index=X_discrete.index)
+        mask = mask & (X_discrete[feature] == item)
+    return mask
+
+
 def mine_rules_per_class(
     X_discrete: pd.DataFrame,
     y: pd.Series,
@@ -194,8 +210,7 @@ def mine_rules_per_class(
         # of accounts matching the antecedent that also have this class.
         n_total = len(X_discrete)
         for _, rule in rules.iterrows():
-            ant = set(rule["antecedents"])
-            ant_matches = X_discrete.apply(lambda row: ant.issubset(set(row.values)), axis=1)
+            ant_matches = _antecedent_matches(X_discrete, rule["antecedents"])
             ant_count = int(ant_matches.sum())
             if ant_count == 0:
                 continue

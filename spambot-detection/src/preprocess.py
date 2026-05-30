@@ -157,17 +157,21 @@ def impute_missing(df: pd.DataFrame) -> pd.DataFrame:
 # ---------------------------------------------------------------------------
 
 def build_dataset(save: bool = True) -> pd.DataFrame:
-    """End-to-end: load → label → derive → impute → keep ALL_FEATURES + class."""
+    """End-to-end: load → label → derive → keep ALL_FEATURES + class.
+
+    Imputation is intentionally deferred to transform_splits() so that
+    column medians are fitted on the training split only, preventing any
+    test-set information from leaking into the imputed values.
+    """
     raw = load_raw()
     derived = derive_features(raw)
-    imputed = impute_missing(derived)
 
     keep = ALL_FEATURES + ["class"]
-    missing_cols = [c for c in keep if c not in imputed.columns]
+    missing_cols = [c for c in keep if c not in derived.columns]
     if missing_cols:
         raise ValueError(f"Missing expected columns after derivation: {missing_cols}")
 
-    out = imputed[keep].copy()
+    out = derived[keep].copy()
     out["class"] = pd.Categorical(out["class"], categories=CLASS_LABELS)
 
     if save:

@@ -175,8 +175,8 @@ def phase_6_multi_seed(df: pd.DataFrame | None = None):
     if df is None:
         df = _load_or_build_dataset()
     long_df = run_multi_seed(df, seeds=EXTRA_SEEDS)
-    headline = pd.read_csv("results/classify/headline_macro_f1.csv") \
-        if Path("results/classify/headline_macro_f1.csv").exists() else None
+    headline = pd.read_csv(CLASSIFY_DIR / "headline_macro_f1.csv") \
+        if (CLASSIFY_DIR / "headline_macro_f1.csv").exists() else None
     if headline is not None:
         print("Macro-F1 mean ± 95% CI:")
         for _, r in headline.iterrows():

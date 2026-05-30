@@ -16,6 +16,7 @@ from sklearn.preprocessing import KBinsDiscretizer, StandardScaler
 from . import (
     ALL_FEATURES,
     APRIORI_N_BINS,
+    BINARY_FEATURES,
     NUMERIC_FEATURES,
     PROCESSED_DIR,
     RESULTS_DIR,
@@ -23,6 +24,22 @@ from . import (
 
 SCALER_PATH = RESULTS_DIR / "scaler.pkl"
 DISCRETIZER_PATH = RESULTS_DIR / "discretizer.pkl"
+
+
+# ---------------------------------------------------------------------------
+# Imputation — fit on train only, apply to all splits
+# ---------------------------------------------------------------------------
+
+def _impute(X: pd.DataFrame, train_medians: pd.Series) -> pd.DataFrame:
+    """Fill numeric NaNs with train-fitted medians; zero-fill binary flags."""
+    out = X.copy()
+    for col in NUMERIC_FEATURES:
+        if col in out.columns:
+            out[col] = out[col].fillna(train_medians[col])
+    for col in BINARY_FEATURES:
+        if col in out.columns:
+            out[col] = out[col].fillna(0).astype(int)
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -101,7 +118,11 @@ def transform_splits(
     X = df[ALL_FEATURES]
     y = df["class"].astype(str)
 
-    X_train = X.iloc[splits["train"]]
+    # Fit imputation medians on train only to avoid leaking test distribution.
+    X_train_raw = X.iloc[splits["train"]]
+    train_medians = X_train_raw[NUMERIC_FEATURES].median()
+    X_train = _impute(X_train_raw, train_medians)
+
     if save:
         scaler = fit_scaler(X_train)
         disc = fit_discretizer(X_train)
@@ -113,9 +134,10 @@ def transform_splits(
 
     out: dict[str, dict[str, pd.DataFrame | pd.Series]] = {}
     for name, idx in splits.items():
+        X_imp = _impute(X.iloc[idx], train_medians)
         out[name] = {
-            "X_scaled": apply_scaler(X.iloc[idx], scaler),
-            "X_discrete": apply_discretizer(X.iloc[idx], disc),
+            "X_scaled": apply_scaler(X_imp, scaler),
+            "X_discrete": apply_discretizer(X_imp, disc),
             "y": y.iloc[idx],
         }
         if save:
