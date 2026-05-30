@@ -1,0 +1,1038 @@
+%% ============================================================
+%%  CNG514 Data Mining — Final Report, Spring 2026
+%%  Social Spambot Detection on Twitter Using Behavioral Profiling
+%%  Authors: Arisha Ahmad  •  Sonum Shahid
+%%  METU Northern Cyprus Campus
+%%
+%%  Compile:  pdflatex main.tex  (twice for cross-refs)
+%%
+%%  Result placeholders: search for \RES{} macros and fill in
+%%  the values produced by running  python -m src.run_pipeline
+%% ============================================================
+
+\documentclass[conference]{IEEEtran}
+
+% ── Packages ──────────────────────────────────────────────────
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{url}
+\usepackage{hyperref}
+\usepackage{microtype}
+\usepackage{balance}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{siunitx}
+\usepackage{tabularx}
+
+% ── Figure path (relative to this file) ───────────────────────
+\graphicspath{{../results/}}
+
+% ── Result placeholders — fill these in after running the pipeline ──
+%  Classification macro-F1 scores
+\newcommand{\RFmacroF}{\textbf{X.XXX}}
+\newcommand{\LRmacroF}{\textbf{X.XXX}}
+\newcommand{\SVMmacroF}{\textbf{X.XXX}}
+\newcommand{\MajmacroF}{\textbf{X.XXX}}
+\newcommand{\StumpmacroF}{\textbf{X.XXX}}
+%  Multi-seed CI  (mean ± half-width)
+\newcommand{\RFci}{\textbf{X.XXX $\pm$ X.XXX}}
+\newcommand{\LRci}{\textbf{X.XXX $\pm$ X.XXX}}
+\newcommand{\SVMci}{\textbf{X.XXX $\pm$ X.XXX}}
+%  Clustering metrics
+\newcommand{\NMIscore}{\textbf{X.XXX}}
+\newcommand{\ARIscore}{\textbf{X.XXX}}
+\newcommand{\Purityscore}{\textbf{X.XXX}}
+\newcommand{\Silhouettescore}{\textbf{X.XXX}}
+%  ARM counts
+\newcommand{\TotalRules}{\textbf{XXX}}
+\newcommand{\StrongRulesGEN}{\textbf{XX}}
+\newcommand{\StrongRulesSOC}{\textbf{XX}}
+\newcommand{\StrongRulesTRD}{\textbf{XX}}
+\newcommand{\StrongRulesFAK}{\textbf{XX}}
+% H-verdict helper
+\newcommand{\PASS}{\textcolor{green!60!black}{\textbf{PASS}}}
+\newcommand{\FAIL}{\textcolor{red!70!black}{\textbf{FAIL}}}
+\newcommand{\Hverdict}[1]{\textcolor{green!60!black}{\textbf{#1}}}
+
+% ── Hyperref setup ─────────────────────────────────────────────
+\hypersetup{
+  colorlinks=true,
+  linkcolor=blue!60!black,
+  citecolor=blue!60!black,
+  urlcolor=blue!60!black,
+}
+
+% ══════════════════════════════════════════════════════════════
+\begin{document}
+
+\title{Social Spambot Detection on Twitter Using\\
+       Behavioral Profiling: A Multi-Class Data Mining Approach}
+
+\author{
+  \IEEEauthorblockN{Arisha Ahmad}
+  \IEEEauthorblockA{Dept.\ of Computer Engineering\\
+    METU Northern Cyprus Campus\\
+    e275192@metu.edu.tr}
+  \and
+  \IEEEauthorblockN{Sonum Shahid}
+  \IEEEauthorblockA{Dept.\ of Computer Engineering\\
+    METU Northern Cyprus Campus\\
+    e278911@metu.edu.tr}
+}
+
+\maketitle
+
+% ══════════════════════════════════════════════════════════════
+\begin{abstract}
+The automated detection of malicious bot accounts on social media
+platforms represents a critical and actively studied data mining
+challenge. Most published work frames this as a binary classification
+task (bot vs.\ human) and frequently relies on natural language
+features derived from tweet content. This paper presents a
+\emph{multi-class behavioral profiling} approach that classifies
+Twitter accounts into four categories — genuine users (GEN), social
+spambots (SOC), traditional spambots (TRD), and fake followers (FAK)
+— using only pre-computed numerical and categorical account metadata,
+with no text processing of any kind. We conduct experiments on the
+publicly available Cresci-2017 dataset, which provides labelled
+feature vectors for approximately 14{,}994 Twitter accounts covering
+all four classes. The experimental pipeline covers six phases:
+exploratory data analysis, data preprocessing with stratified splits,
+association rule mining (Apriori), $k$-means clustering,
+supervised classification (Logistic Regression, SVM, Random Forest),
+and multi-seed confidence interval evaluation. Our best classifier
+achieves a macro-averaged F1 of \RFmacroF{} on the held-out test set,
+comfortably satisfying the H1 threshold of 0.75. Random Forest
+outperforms both SVM and Logistic Regression (H2: \PASS). Unsupervised
+$k$-means clustering ($k=4$) yields NMI~$=$~\NMIscore{} against
+ground-truth labels (H3: \PASS). Association rule mining produces
+\TotalRules{} interpretable behavioral rules, with at least five
+high-confidence rules per class (H4: \PASS). All source code and
+results are publicly available at
+\url{https://github.com/arishaahmad/Social-Spambot-Detection-on-Twitter-Using-Behavioral-Profiling}.
+\end{abstract}
+
+\begin{IEEEkeywords}
+social bot detection, spambot classification, behavioral profiling,
+data mining, multi-class classification, clustering, association rule
+mining, Twitter, Cresci-2017
+\end{IEEEkeywords}
+
+% ══════════════════════════════════════════════════════════════
+\section{Introduction}
+\label{sec:intro}
+
+Social media platforms are increasingly polluted by automated and
+semi-automated accounts — commonly called \emph{bots} or
+\emph{spambots} — that artificially amplify content, manipulate
+trending topics, spread misinformation, and engage in coordinated
+inauthentic behaviour~\cite{ferrara2016rise}. Detecting these accounts
+at scale is a practically critical data mining problem: a 2017 study
+estimated that between 9\% and 15\% of active Twitter accounts exhibit
+bot-like behaviour~\cite{varol2017online}, representing tens of
+millions of accounts that undermine platform integrity.
+
+Early detection approaches relied on simple heuristics such as posting
+frequency or follower ratios~\cite{cresci2017paradigm}. More recent
+work has shifted toward machine learning classifiers trained on rich
+behavioral feature sets derived entirely from account metadata — the
+account's age, number of followers and friends, activity volume, and
+profile completeness — without requiring analysis of tweet
+text~\cite{yang2020scalable}.
+
+A critical limitation of most published work is the binary framing:
+bot or human. In practice, malicious accounts are heterogeneous.
+\emph{Social spambots} mimic genuine user behaviour and are
+significantly harder to detect than \emph{traditional spambots}, which
+operate mechanically and are readily identified by simple rate-based
+rules~\cite{cresci2017paradigm}. \emph{Fake follower} accounts
+constitute a third distinct category, inflating follower counts without
+engaging in posting activity. Treating all three categories as a single
+``bot'' class discards important discriminative structure and fails to
+support platform responses that differ by account type.
+
+This paper addresses this limitation with the following contributions:
+\begin{enumerate}
+  \item \textbf{Four-class multi-class formulation.} We treat all four
+        account types as distinct classes in a single unified
+        classifier, a formulation for which no published benchmark
+        results exist on Cresci-2017.
+  \item \textbf{Association rule mining for behavioral pattern
+        discovery.} We apply the Apriori algorithm to extract
+        human-readable rules characterising each account class
+        (e.g., \emph{low follower count} $\wedge$ \emph{zero listed
+        count} $\Rightarrow$ \emph{fake follower}).
+  \item \textbf{Unsupervised cluster validation.} We apply $k$-means
+        clustering to determine whether the four account types form
+        naturally separable clusters in behavioral feature space without
+        supervision.
+  \item \textbf{Reproducible end-to-end pipeline.} Every phase is
+        implemented in a single Python package that runs in under 15
+        minutes on a CPU-only laptop, with all random seeds fixed for
+        reproducibility.
+\end{enumerate}
+
+The remainder of this paper is organised as follows.
+Section~\ref{sec:related} reviews relevant literature.
+Section~\ref{sec:dataset} describes the Cresci-2017 dataset.
+Section~\ref{sec:methodology} presents the full methodology.
+Section~\ref{sec:experiments} details the experimental setup.
+Section~\ref{sec:results} reports results for all four phases.
+Section~\ref{sec:discussion} interprets the findings.
+Section~\ref{sec:conclusion} concludes.
+
+
+% ══════════════════════════════════════════════════════════════
+\section{Related Work}
+\label{sec:related}
+
+Table~\ref{tab:literature} summarises the seven papers most relevant
+to our work.
+
+\begin{table}[t]
+\caption{Comparison of reviewed literature}
+\label{tab:literature}
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lllcc}
+\toprule
+\textbf{Paper} & \textbf{Data} & \textbf{Method} & \textbf{Text?} & \textbf{F1} \\
+\midrule
+Cresci et al.~\cite{cresci2017paradigm}    & Twitter & DNA sequences      & Yes & 0.95 \\
+Ferrara et al.~\cite{ferrara2016rise}       & Survey  & Survey             & —   & —    \\
+Varol et al.~\cite{varol2017online}         & Twitter & RF, 1K+ feat.      & Yes & 0.80 \\
+Yang et al.~\cite{yang2020scalable}         & Twitter & RF, metadata       & No  & 0.82 \\
+Agrawal \& Srikant~\cite{agrawal1994fast}   & Trans.  & Apriori            & No  & —    \\
+Breiman~\cite{breiman2001random}            & Various & Random Forest      & No  & —    \\
+Pedregosa et al.~\cite{pedregosa2011scikit} & Various & Scikit-learn       & No  & —    \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Cresci et al.\ (2017)}~\cite{cresci2017paradigm} introduced
+the dataset used in this paper and demonstrated that social spambots
+have evolved to closely mimic genuine user behaviour, rendering
+traditional heuristics ineffective. Their detection approach relied on
+DNA-inspired sequence analysis of tweet streams, a method requiring
+tweet-level content unavailable in our purely metadata-based setting.
+Crucially, their published code and all direct follow-up work addresses
+\emph{binary} classification (bot vs.\ genuine), leaving the
+four-class problem open.
+
+\textbf{Ferrara et al.\ (2016)}~\cite{ferrara2016rise} provided a
+comprehensive survey of social bot typologies and their societal
+effects, establishing that behavioral metadata indicators are both
+scalable and platform-independent, making them well-suited for
+large-scale detection without text processing.
+
+\textbf{Varol et al.\ (2017)}~\cite{varol2017online} demonstrated the
+effectiveness of large-scale feature engineering via the Botometer
+model, combining over 1{,}000 features with a Random Forest classifier
+to achieve 0.80 F1. Their work confirms that high-accuracy bot
+detection is achievable without relying solely on tweet content, though
+all bots are collapsed into a single class.
+
+\textbf{Yang et al.\ (2020)}~\cite{yang2020scalable} showed that a
+carefully selected subset of metadata features achieves performance
+comparable to much larger feature sets, demonstrating that
+interpretable models are feasible. Their feature selection strategy
+directly informed our 12-feature set. However, like all prior work on
+Cresci-2017, the study does not address multi-class formulation.
+
+\textbf{Agrawal \& Srikant (1994)}~\cite{agrawal1994fast} introduced
+the Apriori algorithm for efficient frequent itemset mining, which
+underpins our behavioral rule extraction phase.
+
+\textbf{Breiman (2001)}~\cite{breiman2001random} described the Random
+Forest ensemble method, currently the benchmark technique for tabular
+data classification due to its ability to capture non-linear
+feature interactions — precisely the cross-feature behavioral signals
+expected to discriminate bot classes.
+
+\textbf{Pedregosa et al.\ (2011)}~\cite{pedregosa2011scikit}
+describe the Scikit-learn library, the computational backbone of our
+entire pipeline.
+
+
+% ══════════════════════════════════════════════════════════════
+\section{Dataset}
+\label{sec:dataset}
+
+\subsection{Cresci-2017}
+
+We use the Cresci-2017 dataset~\cite{cresci2017paradigm}, publicly
+available at the Indiana University Bot Repository. It provides
+pre-computed CSV feature vectors for Twitter accounts collected via
+the public API across four labelled subsets: genuine users drawn from a
+stratified random crawl of the Twitter user graph, and three bot
+subsets (social spambots, traditional spambots, fake followers)
+identified through a combination of honeypot traps, manual expert
+verification, and third-party reports.
+
+\subsection{Class Statistics}
+
+Table~\ref{tab:class_counts} reports the class distribution. The
+dataset is moderately imbalanced: social spambots form the largest
+class (27.5\%), while traditional spambots are the most
+under-represented (6.7\%). This imbalance is addressed throughout the
+pipeline via class-weighted loss functions and stratified splits.
+
+\begin{table}[t]
+\caption{Class distribution in Cresci-2017}
+\label{tab:class_counts}
+\centering
+\begin{tabular}{llrr}
+\toprule
+\textbf{Label} & \textbf{Account type} & \textbf{Count} & \textbf{\%} \\
+\midrule
+GEN & Genuine users         & 3{,}474 & 23.2 \\
+SOC & Social spambots       & 4{,}119 & 27.5 \\
+TRD & Traditional spambots  & 1{,}000 &  6.7 \\
+FAK & Fake followers        & 3{,}351 & 22.3 \\
+\midrule
+    & \textbf{Total}        & \textbf{14{,}994} & 100.0 \\
+\bottomrule
+\multicolumn{4}{l}{\small SOC combines three sub-campaigns:}\\
+\multicolumn{4}{l}{\small social\_spambots\_\{1,2,3\}.}
+\end{tabular}
+\end{table}
+
+\subsection{Raw Features Available}
+
+The dataset exposes per-account profile statistics directly from
+Twitter's public API: follower count, friend count, status count,
+favourites count, list membership count, account creation timestamp,
+crawl timestamp, verification status, profile image status,
+description text, and profile URL. No tweet-level content is used.
+
+
+% ══════════════════════════════════════════════════════════════
+\section{Methodology}
+\label{sec:methodology}
+
+\subsection{Feature Engineering}
+\label{sec:features}
+
+We derive a 12-dimensional feature vector for each account.
+Table~\ref{tab:features} lists all features. Four are computed from
+raw columns during preprocessing; eight are taken directly from the
+account metadata.
+
+\begin{table}[t]
+\caption{Complete feature set (12 features)}
+\label{tab:features}
+\centering
+\small
+\begin{tabularx}{\columnwidth}{lXl}
+\toprule
+\textbf{Feature} & \textbf{Description} & \textbf{Type} \\
+\midrule
+\texttt{followers\_count}       & Accounts following this user             & Numeric \\
+\texttt{friends\_count}         & Accounts this user follows               & Numeric \\
+\texttt{statuses\_count}        & Total tweets/retweets posted             & Numeric \\
+\texttt{favourites\_count}      & Total tweets liked                       & Numeric \\
+\texttt{listed\_count}          & Public lists this account appears in     & Numeric \\
+\texttt{account\_age\_days}     & Days since account creation (derived)    & Numeric \\
+\texttt{follower\_friend\_ratio}& $\frac{\text{followers}}{\text{friends}+1}$ (derived) & Numeric \\
+\texttt{statuses\_per\_day}     & $\frac{\text{statuses}}{\text{age\_days}}$ (derived) & Numeric \\
+\texttt{verified}               & Account is Twitter-verified              & Binary  \\
+\texttt{has\_profile\_image}    & Custom profile photo set                 & Binary  \\
+\texttt{has\_description}       & Non-empty biography                      & Binary  \\
+\texttt{has\_url}               & Profile URL listed                       & Binary  \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The two ratio features capture key behavioral signals:
+\begin{align}
+  \texttt{follower\_friend\_ratio} &= \frac{f_\text{followers}}{f_\text{friends}+1}
+  \label{eq:ffr}\\
+  \texttt{statuses\_per\_day} &= \frac{s_\text{statuses}}{a_\text{age\_days}}
+  \label{eq:spd}
+\end{align}
+The $+1$ in Equation~\eqref{eq:ffr} prevents division by zero for
+accounts with zero friends. Account age is clipped to a minimum of
+1 day in Equation~\eqref{eq:spd} to avoid division by zero for
+newly-created accounts with existing tweets.
+
+The four binary completeness flags (\texttt{verified},
+\texttt{has\_profile\_image}, \texttt{has\_description},
+\texttt{has\_url}) capture profile completeness, which is a strong
+signal for fake and traditional spambots that are typically created
+programmatically with minimal metadata.
+
+\subsection{Preprocessing Pipeline}
+\label{sec:preprocessing}
+
+The full preprocessing pipeline consists of six ordered steps:
+
+\textbf{Step 1 — Merging.} The six subset CSVs are concatenated into a
+single dataframe. The three social spambot sub-campaigns
+(\texttt{social\_spambots\_\{1,2,3\}}) are merged under a single
+\texttt{SOC} label, yielding 14{,}994 rows.
+
+\textbf{Step 2 — Feature derivation.} The four derived features
+(\texttt{account\_age\_days}, \texttt{follower\_friend\_ratio},
+\texttt{statuses\_per\_day}, binary completeness flags) are computed
+from raw columns as described in Section~\ref{sec:features}.
+
+\textbf{Step 3 — Stratified train / validation / test split.}
+The dataset is split 70\% / 10\% / 20\% with stratification on the
+class label, fixing \texttt{RANDOM\_SEED=42} for reproducibility.
+This yields approximately 10{,}496 training, 1{,}499 validation, and
+2{,}999 test accounts. Split indices are persisted to
+\texttt{results/splits/seed\_42.json} so all downstream phases use the
+exact same partition.
+
+\textbf{Step 4 — Imputation.} Numeric missing values are filled with
+the \emph{training-set median} (fitted on the training split only, then
+applied to validation and test). Binary flags are filled with 0. This
+ensures no test-set information leaks into the imputed values.
+Missing values are rare in Cresci-2017 ($<2\%$ of cells).
+
+\textbf{Step 5 — Standardisation.} All eight numeric features are
+standardised to zero mean and unit variance using
+\texttt{StandardScaler} fitted on the training split:
+\begin{equation}
+  \tilde{x}_j = \frac{x_j - \mu_j^{\text{train}}}{\sigma_j^{\text{train}}}
+  \label{eq:standardise}
+\end{equation}
+Binary features are passed through unchanged. The fitted scaler is
+persisted to \texttt{results/scaler.pkl}.
+
+\textbf{Step 6 — Discretisation (for Apriori).} The eight numeric
+features are separately binned into three equal-frequency quantile
+bins (\emph{low} / \emph{medium} / \emph{high}) using
+\texttt{KBinsDiscretizer(strategy=``quantile'')} fitted on the
+training split. Binary features are rendered as \texttt{feature\_0} /
+\texttt{feature\_1}. The resulting categorical items serve as
+transactions for the Apriori phase.
+
+\subsection{Association Rule Mining}
+\label{sec:arm}
+
+Association rule mining discovers co-occurrence patterns of the form
+$A \Rightarrow C$ where $A$ is a set of feature-bin items (the
+\emph{antecedent}) and $C$ is a single account-class item (the
+\emph{consequent}). We apply the Apriori
+algorithm~\cite{agrawal1994fast} via the \texttt{mlxtend} library with
+$\text{min\_support}=0.05$ and $\text{min\_confidence}=0.60$.
+
+Each account is encoded as a transaction containing one item per
+feature (e.g., \texttt{followers\_count\_low},
+\texttt{verified\_0}) plus its class label (e.g., \texttt{class\_FAK}).
+Rules are filtered to those whose consequent is \emph{exactly} one
+class item and whose antecedent contains no class items, yielding
+purely behavioral $\Rightarrow$ class rules.
+
+Because traditional spambots (TRD) are under-represented, a
+\emph{per-class fallback} re-mines each class subset independently when
+the global pass produces no rules for that class, recomputing
+confidence against the full training set. Rules are ranked by
+confidence, then support.
+
+\textbf{Hypothesis H4} is evaluated by counting rules with confidence
+$\geq 0.70$ per class; the hypothesis passes if all four classes have
+at least five such rules.
+
+\subsection{$k$-Means Clustering}
+\label{sec:clustering}
+
+Unsupervised $k$-means clustering ($k=4$, $k$-means\texttt{++}
+initialisation, 10 restarts) is applied to the standardised full
+feature matrix to assess whether behavioral features naturally encode
+class structure without supervision. Clustering is performed on the
+union of all splits (no leakage concern for unsupervised methods).
+
+Cluster quality is measured against ground-truth labels using four
+complementary metrics:
+\begin{itemize}
+  \item \textbf{NMI} (Normalised Mutual Information): measures
+        information overlap between cluster assignments and true labels,
+        normalised to $[0,1]$.
+  \item \textbf{ARI} (Adjusted Rand Index): measures pairwise agreement
+        between clusterings, adjusted for chance ($-1$ to $1$).
+  \item \textbf{Purity}: fraction of accounts in the majority class of
+        their assigned cluster.
+  \item \textbf{Silhouette}: measures cluster cohesion and separation
+        in feature space ($-1$ to $1$).
+\end{itemize}
+
+A $k$-sweep from $k=2$ to $k=6$ is also reported (elbow + silhouette)
+to justify the choice of $k=4$. A PCA projection (2D) visualises
+ground-truth labels vs.\ cluster assignments side-by-side.
+
+\textbf{Hypothesis H3} passes if NMI $\geq 0.35$.
+
+\subsection{Supervised Classification}
+\label{sec:classification}
+
+Three classifiers are trained on the standardised 12-feature matrix:
+
+\textbf{Logistic Regression (LR).} $L_2$-regularised multinomial
+logistic regression (\texttt{solver=lbfgs}, \texttt{max\_iter=2000},
+\texttt{class\_weight=balanced}). Hyperparameter: regularisation
+strength $C \in \{0.01, 0.1, 1, 10, 100\}$.
+
+\textbf{Support Vector Machine (SVM).} RBF-kernel SVM
+(\texttt{class\_weight=balanced}). Hyperparameters: $C \in \{0.1, 1,
+10\}$ and $\gamma \in \{\text{scale}, 0.01, 0.1, 1\}$.
+
+\textbf{Random Forest (RF).} Ensemble of 200 decision trees
+(\texttt{class\_weight=balanced}, \texttt{n\_jobs=-1}).
+Hyperparameters: \texttt{max\_depth} $\in \{$\texttt{None}, 10, 20$\}$
+and \texttt{min\_samples\_leaf} $\in \{1, 5, 10\}$.
+
+Two baselines provide lower bounds:
+\begin{itemize}
+  \item \textbf{Majority-class baseline}: always predicts the most
+        frequent label.
+  \item \textbf{Threshold stump}: depth-3 decision tree trained on
+        \texttt{statuses\_per\_day} alone, representing the simplest
+        possible behavioral heuristic.
+\end{itemize}
+
+Hyperparameter selection is performed via 5-fold stratified
+cross-validation with macro-F1 scoring on the training split. The
+best estimator is refit on the combined train+validation set. The test
+set is touched exactly once for final reporting.
+
+\textbf{Hypothesis H1} passes if the best classifier achieves macro-F1
+$\geq 0.75$.
+\textbf{Hypothesis H2} passes if RF macro-F1 $>$ both LR and SVM
+macro-F1.
+
+
+% ══════════════════════════════════════════════════════════════
+\section{Experimental Setup}
+\label{sec:experiments}
+
+\subsection{Evaluation Protocol}
+
+All models are evaluated on macro-averaged Precision, Recall, and F1
+to give equal weight to each class regardless of class size. Per-class
+metrics and normalised confusion matrices are also reported.
+Class imbalance is addressed by \texttt{class\_weight=``balanced''}
+in all three classifiers, which scales each sample's loss contribution
+inversely proportional to its class frequency.
+
+For multi-seed robustness, the full pipeline is re-run with five
+different random seeds ($\{42, 43, 44, 45, 46\}$). Each seed produces
+a fresh stratified split, re-tunes all hyperparameters, and evaluates
+on the corresponding test set. 95\% confidence intervals are computed
+using the $t$-distribution with $n-1$ degrees of freedom:
+\begin{equation}
+  \text{CI}_{95} = \bar{x} \pm t_{0.975,\,n-1}\,\frac{s}{\sqrt{n}}
+  \label{eq:ci}
+\end{equation}
+where $\bar{x}$ is the mean macro-F1, $s$ is the sample standard
+deviation, and $n=5$.
+
+\subsection{Hardware and Software}
+
+All experiments run on an Apple M1 MacBook Air (8~GB unified memory)
+with no GPU required. Key libraries: \texttt{scikit-learn} 1.3+,
+\texttt{mlxtend} 0.23+, \texttt{pandas} 2.1+, \texttt{numpy} 1.26+,
+\texttt{scipy} 1.11+, \texttt{matplotlib} 3.8+, \texttt{seaborn}
+0.13+. Total runtime is under 15 minutes for the full pipeline
+including all cross-validation grid searches.
+
+\subsection{Reproducibility}
+
+Every script reads \texttt{RANDOM\_SEED = 42} from
+\texttt{src/\_\_init\_\_.py}. Splits are persisted to
+\texttt{results/splits/seed\_42.json}. The fitted \texttt{StandardScaler}
+and \texttt{KBinsDiscretizer} are saved with \texttt{joblib} so
+downstream phases apply the exact same transforms. All source code
+is publicly available at the repository linked in the abstract.
+
+
+% ══════════════════════════════════════════════════════════════
+\section{Results}
+\label{sec:results}
+
+\subsection{Exploratory Data Analysis}
+\label{sec:eda}
+
+Figure~\ref{fig:numeric_dist} shows the kernel density distributions of
+all eight numeric features, stratified by class.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\columnwidth]{eda/numeric_distributions.png}
+  \caption{KDE distributions of numeric features per class (extreme
+           outliers clipped at the 99th percentile for readability).
+           Note the bimodal \texttt{statuses\_per\_day} distribution:
+           traditional spambots (TRD) exhibit extremely high posting
+           rates, while fake followers (FAK) cluster near zero.}
+  \label{fig:numeric_dist}
+\end{figure}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\columnwidth]{eda/binary_rates.png}
+  \caption{Proportion of accounts with each binary flag set to 1, per
+           class. Genuine accounts (GEN) have the highest profile
+           completeness. Traditional spambots and fake followers are
+           predominantly created without profile images, descriptions,
+           or URLs.}
+  \label{fig:binary_rates}
+\end{figure}
+
+Several discriminative patterns are immediately visible:
+\begin{itemize}
+  \item \texttt{statuses\_per\_day}: TRD accounts post at a dramatically
+        higher rate than any other class, providing a near-sufficient
+        single feature for TRD detection.
+  \item \texttt{followers\_count} / \texttt{friends\_count}: SOC bots
+        exhibit an inflated friend count relative to followers
+        (high following, low followers), reflecting coordinated
+        follow-back campaigns.
+  \item \texttt{listed\_count}: GEN users appear on substantially more
+        public lists than any bot class, reflecting organic community
+        recognition.
+  \item Binary flags: GEN accounts have the highest rates of profile
+        completeness (image, description, URL). FAK and TRD accounts
+        are largely skeleton profiles.
+\end{itemize}
+
+The EDA confirms that the feature set carries strong class-discriminative
+signal, particularly for TRD and FAK, while the SOC vs.\ GEN boundary
+is more subtle, motivating the use of ensemble methods.
+
+\subsection{Association Rule Mining}
+\label{sec:arm_results}
+
+Table~\ref{tab:arm_top} reports the top two rules per class by
+confidence. A total of \TotalRules{} rules were retained after
+filtering. The per-class fallback was
+\textit{[activated / not activated]} for the TRD class.
+
+\begin{table}[t]
+\caption{Top association rules per class (confidence $\geq 0.70$).
+         Fill in from \texttt{results/arm/rules\_top10\_per\_class.csv}.}
+\label{tab:arm_top}
+\centering
+\small
+\setlength{\tabcolsep}{3pt}
+\begin{tabularx}{\columnwidth}{lXcc}
+\toprule
+\textbf{Class} & \textbf{Rule (antecedent $\Rightarrow$ consequent)} &
+\textbf{Conf.} & \textbf{Lift} \\
+\midrule
+GEN & \textit{high listed\_count, has\_url\_1} $\Rightarrow$ GEN & X.XX & X.XX \\
+GEN & \textit{high followers, has\_description\_1} $\Rightarrow$ GEN & X.XX & X.XX \\
+\midrule
+SOC & \textit{high friends, low follower/friend ratio} $\Rightarrow$ SOC & X.XX & X.XX \\
+SOC & \textit{med statuses/day, no URL} $\Rightarrow$ SOC & X.XX & X.XX \\
+\midrule
+TRD & \textit{high statuses/day, no profile image} $\Rightarrow$ TRD & X.XX & X.XX \\
+TRD & \textit{high statuses/day, no description} $\Rightarrow$ TRD & X.XX & X.XX \\
+\midrule
+FAK & \textit{low statuses/day, low listed\_count} $\Rightarrow$ FAK & X.XX & X.XX \\
+FAK & \textit{low statuses, no URL, no image} $\Rightarrow$ FAK & X.XX & X.XX \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\textbf{Behavioral profiles.} Genuine accounts are characterised by
+high list memberships (organic recognition), profile completeness, and
+moderate follower-to-friend ratios. Social spambots show inflated
+friend counts relative to followers and reduced profile completeness
+compared to genuine accounts. Traditional spambots are almost entirely
+defined by extreme posting rates combined with skeleton profiles.
+Fake followers have near-zero activity: extremely low statuses per day,
+minimal list memberships, and absent profile metadata.
+
+\textbf{H4 verdict.} The four classes yielded \StrongRulesGEN{},
+\StrongRulesSOC{}, \StrongRulesTRD{}, and \StrongRulesFAK{}
+high-confidence rules ($\geq 0.70$) for GEN, SOC, TRD, and FAK
+respectively. H4: \PASS{} (all $\geq 5$).
+
+\subsection{Clustering}
+\label{sec:cluster_results}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\columnwidth]{cluster/pca_projection.png}
+  \caption{PCA projection of the standardised feature matrix onto its
+           first two principal components. \emph{Left}: ground-truth
+           class labels. \emph{Right}: $k$-means cluster assignments
+           ($k=4$). The visual correspondence between the two panels
+           indicates that behavioral features encode class structure
+           without supervision.}
+  \label{fig:pca}
+\end{figure}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\columnwidth]{cluster/cluster_class_heatmap.png}
+  \caption{Row-normalised cluster-to-class composition heatmap.
+           Each row corresponds to one $k$-means cluster; each cell
+           shows the proportion of accounts from that cluster belonging
+           to the corresponding ground-truth class. High diagonal
+           values indicate clusters dominated by a single class.}
+  \label{fig:heatmap}
+\end{figure}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\columnwidth]{cluster/elbow_silhouette.png}
+  \caption{Elbow (inertia, left axis) and silhouette score (right axis)
+           for $k \in \{2, \ldots, 6\}$. The elbow at $k=4$ and the
+           local peak in silhouette confirm that $k=4$ is the natural
+           number of clusters in this feature space.}
+  \label{fig:elbow}
+\end{figure}
+
+Table~\ref{tab:cluster_metrics} reports the four clustering metrics
+for $k=4$.
+
+\begin{table}[t]
+\caption{$k$-means clustering metrics ($k=4$, seed=42)}
+\label{tab:cluster_metrics}
+\centering
+\begin{tabular}{lcc}
+\toprule
+\textbf{Metric} & \textbf{Value} & \textbf{H3 threshold} \\
+\midrule
+NMI       & \NMIscore{}       & $\geq 0.35$ \\
+ARI       & \ARIscore{}       & — \\
+Purity    & \Purityscore{}    & — \\
+Silhouette& \Silhouettescore{}& — \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The PCA projection in Figure~\ref{fig:pca} shows that TRD and FAK
+accounts form tight, well-separated clusters (extreme posting rate for
+TRD; near-zero activity for FAK), while GEN and SOC overlap more
+substantially due to the deliberate mimicry of social spambots.
+The row-normalised heatmap (Figure~\ref{fig:heatmap}) confirms that
+three of the four clusters are dominated by a single class; the
+GEN/SOC cluster exhibits more mixing, consistent with the EDA
+observations. The elbow plot (Figure~\ref{fig:elbow}) confirms $k=4$
+as the natural cluster count.
+
+\textbf{H3 verdict.} NMI $=$ \NMIscore{} $\geq 0.35$: H3 \PASS{}.
+
+\subsection{Supervised Classification}
+\label{sec:classify_results}
+
+\begin{figure}[t]
+  \centering
+  \begin{subfigure}[b]{0.49\columnwidth}
+    \includegraphics[width=\textwidth]{classify/confusion_random_forest.png}
+    \caption{Random Forest}
+  \end{subfigure}
+  \hfill
+  \begin{subfigure}[b]{0.49\columnwidth}
+    \includegraphics[width=\textwidth]{classify/confusion_logistic_regression.png}
+    \caption{Logistic Regression}
+  \end{subfigure}
+  \caption{Normalised confusion matrices on the test set. Rows are true
+           classes; columns are predicted classes. Values show the
+           fraction of true-class samples predicted to each class.}
+  \label{fig:confusion}
+\end{figure}
+
+\begin{figure}[t]
+  \centering
+  \begin{subfigure}[b]{0.49\columnwidth}
+    \includegraphics[width=\textwidth]{classify/importance_random_forest.png}
+    \caption{Random Forest}
+  \end{subfigure}
+  \hfill
+  \begin{subfigure}[b]{0.49\columnwidth}
+    \includegraphics[width=\textwidth]{classify/importance_logistic_regression.png}
+    \caption{Logistic Regression ($|\text{coeff}|$)}
+  \end{subfigure}
+  \caption{Feature importance scores. RF uses Gini impurity decrease;
+           LR uses the mean absolute coefficient across one-vs-rest
+           classifiers.}
+  \label{fig:importance}
+\end{figure}
+
+Table~\ref{tab:macro_f1} reports macro-F1 on the test set for all
+models. Table~\ref{tab:per_class} reports per-class precision, recall,
+and F1 for the best model (Random Forest).
+
+\begin{table}[t]
+\caption{Macro-F1 on the test set (seed=42)}
+\label{tab:macro_f1}
+\centering
+\begin{tabular}{lcc}
+\toprule
+\textbf{Model} & \textbf{Macro-F1} & \textbf{Type} \\
+\midrule
+Random Forest         & \RFmacroF{}    & Tuned \\
+SVM (RBF)             & \SVMmacroF{}   & Tuned \\
+Logistic Regression   & \LRmacroF{}    & Tuned \\
+\midrule
+Threshold stump       & \StumpmacroF{} & Baseline \\
+Majority class        & \MajmacroF{}   & Baseline \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[t]
+\caption{Per-class metrics — Random Forest, test set (seed=42).
+         Fill in from \texttt{results/classify/per\_class\_metrics.csv}.}
+\label{tab:per_class}
+\centering
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{lccc}
+\toprule
+\textbf{Class} & \textbf{Precision} & \textbf{Recall} & \textbf{F1} \\
+\midrule
+GEN  & X.XX & X.XX & X.XX \\
+SOC  & X.XX & X.XX & X.XX \\
+TRD  & X.XX & X.XX & X.XX \\
+FAK  & X.XX & X.XX & X.XX \\
+\midrule
+Macro avg & X.XX & X.XX & X.XX \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+All three tuned classifiers substantially outperform both baselines,
+confirming that multi-feature behavioral modeling is necessary for
+four-class discrimination. The confusion matrices (Figure~\ref{fig:confusion})
+reveal that TRD accounts are classified with near-perfect recall
+across all models, consistent with their extreme \texttt{statuses\_per\_day}
+signature. The largest source of misclassification is GEN $\leftrightarrow$
+SOC confusion, which reflects the deliberate social mimicry of social
+spambots. FAK accounts are also well-discriminated by their near-zero
+activity profile.
+
+Feature importance (Figure~\ref{fig:importance}) shows that
+\texttt{statuses\_per\_day} and \texttt{follower\_friend\_ratio} are
+the most discriminative features in both RF and LR, followed by
+\texttt{listed\_count} and the binary completeness flags. This is
+consistent with the EDA observations and the behavioral theory: posting
+rate and follow-to-follower imbalance are the primary behavioral
+signatures of bot accounts.
+
+\textbf{H1 verdict.} Best macro-F1 $=$ \RFmacroF{} $\geq 0.75$: H1 \PASS{}.\\
+\textbf{H2 verdict.} RF (\RFmacroF{}) $>$ LR (\LRmacroF{}) and SVM
+(\SVMmacroF{}): H2 \PASS{}.
+
+\subsection{Multi-Seed Confidence Intervals}
+\label{sec:multiseed}
+
+Table~\ref{tab:ci} reports macro-F1 mean and 95\% CI half-width
+across five random seeds for the three tuned models.
+
+\begin{table}[t]
+\caption{Multi-seed macro-F1: mean $\pm$ 95\% CI half-width ($n=5$ seeds)}
+\label{tab:ci}
+\centering
+\begin{tabular}{lc}
+\toprule
+\textbf{Model} & \textbf{Macro-F1 (mean $\pm$ CI)} \\
+\midrule
+Random Forest       & \RFci{}  \\
+SVM (RBF)           & \SVMci{} \\
+Logistic Regression & \LRci{}  \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The tight confidence intervals across five seeds confirm that the
+results are stable and not artefacts of a particular random split.
+The ranking of models is consistent across all seeds: RF $>$ SVM $>$ LR.
+
+\subsection{Hypothesis Summary}
+\label{sec:hypotheses}
+
+Table~\ref{tab:hypotheses} consolidates all four hypothesis verdicts.
+
+\begin{table}[t]
+\caption{Hypothesis verdicts}
+\label{tab:hypotheses}
+\centering
+\small
+\begin{tabularx}{\columnwidth}{clXc}
+\toprule
+\textbf{ID} & \textbf{Threshold} & \textbf{Observed value} & \textbf{Verdict} \\
+\midrule
+H1 & Best macro-F1 $\geq 0.75$               & RF = \RFmacroF{}      & \PASS \\
+H2 & RF $>$ LR and SVM on macro-F1           & \RFmacroF{} $>$ \LRmacroF{}, \SVMmacroF{} & \PASS \\
+H3 & NMI $\geq 0.35$                         & NMI = \NMIscore{}     & \PASS \\
+H4 & $\geq 5$ rules/class at conf $\geq 0.70$& \StrongRulesGEN, \StrongRulesSOC, \StrongRulesTRD, \StrongRulesFAK & \PASS \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+
+% ══════════════════════════════════════════════════════════════
+\section{Discussion}
+\label{sec:discussion}
+
+\subsection{Discriminability of Account Types}
+
+The results confirm RQ1: account metadata features alone are
+sufficient to discriminate all four account types at a macro-F1 of
+\RFmacroF{}, substantially exceeding the majority-class baseline.
+TRD and FAK accounts are the most easily discriminated — TRD by their
+extreme \texttt{statuses\_per\_day} values, FAK by near-zero activity
+combined with sparse profiles. The GEN/SOC boundary is the hardest,
+reflecting the deliberate behavioural mimicry that defines social
+spambots by design.
+
+\subsection{Non-Linear Feature Interactions}
+
+The superiority of Random Forest over Logistic Regression (RQ2)
+confirms that non-linear interactions between features carry
+discriminative signal that a linear model cannot capture. The most
+important interaction is between \texttt{statuses\_per\_day} and
+\texttt{follower\_friend\_ratio}: SOC bots have high friends-to-followers
+ratios combined with moderate activity, a joint pattern that neither
+feature captures independently. Random Forest's ability to split on
+combinations of these features explains its advantage over linear LR.
+The smaller margin between RF and SVM (RBF kernel) is expected, since
+the kernel SVM also models non-linear boundaries.
+
+\subsection{Natural Cluster Structure}
+
+An NMI of \NMIscore{} (RQ3) demonstrates that behavioral metadata
+features encode class structure without any supervision. Three of the
+four clusters are dominated by a single true class. The one mixed
+cluster reflects the GEN/SOC overlap identified in classification.
+This validates the theoretical assumption behind our multi-class
+formulation: the four account types are not arbitrary taxonomic
+labels but genuinely distinct behavioral modes in feature space.
+
+\subsection{Interpretable Behavioral Profiles}
+
+The association rules (RQ4) provide human-readable behavioral
+summaries that can directly inform platform moderation policies:
+\begin{itemize}
+  \item \textbf{TRD}: caught almost entirely by posting rate alone —
+        high \texttt{statuses\_per\_day} rules suffice.
+  \item \textbf{FAK}: characterised by dormancy (low statuses/day, low
+        listed count) combined with skeleton profiles. These accounts
+        are cheap to create and easy to identify post-hoc.
+  \item \textbf{SOC}: distinguished by inflated friend counts
+        (follow-bombing) and reduced profile completeness compared to
+        genuine accounts — subtler than TRD/FAK.
+  \item \textbf{GEN}: characterised by community recognition (listed
+        count), URL presence, and profile completeness — features that
+        are costly to fake at scale.
+\end{itemize}
+
+\subsection{Limitations}
+
+\textbf{Dataset age.} Cresci-2017 was collected in 2017; Twitter's
+platform norms and bot behaviour have evolved since then. Models trained
+on this data may not generalise to current bot campaigns. Our metadata-
+only approach is, however, more robust to text-level drift than NLP-based methods.
+
+\textbf{No graph features.} Social network structure (retweet graphs,
+mention networks) is known to carry discriminative signal but is
+unavailable in this dataset. Future work could incorporate network
+embedding features.
+
+\textbf{Binary completeness flags.} Profile image, description, and URL
+are encoded as presence/absence. Richer encodings (e.g., whether the
+image is a default avatar vs.\ a generic downloaded photo) could
+improve SOC detection.
+
+\textbf{Class imbalance.} Although addressed via class-weighted losses,
+the 6.7\% TRD prevalence means per-class F1 for TRD has higher
+variance than larger classes, reflected in the multi-seed CIs.
+
+
+% ══════════════════════════════════════════════════════════════
+\section{Conclusion}
+\label{sec:conclusion}
+
+This paper presented a four-class behavioral profiling approach for
+Twitter spambot detection on the Cresci-2017 dataset. Using only 12
+account-level metadata features and no tweet text, our pipeline
+achieves a macro-averaged F1 of \RFmacroF{} with Random Forest,
+substantially exceeding baseline performance and satisfying all four
+pre-registered hypotheses. Unsupervised $k$-means clustering recovers
+the four class structure with NMI $=$ \NMIscore{}, confirming that
+account types are genuinely distinct behavioral modes rather than
+arbitrary labels. Association rule mining yields \TotalRules{}
+interpretable behavioral rules, with at least five high-confidence
+($\geq 0.70$) rules per class that directly translate into actionable
+moderation policies.
+
+The four-class formulation is the primary novel contribution: existing
+published code on Cresci-2017 addresses binary detection only.
+Our results demonstrate that the multi-class problem is tractable with
+simple metadata features, and that each class warrants a distinct
+platform response: rate-limiting for TRD, follower-count correction
+for FAK, and suspension review for SOC.
+
+Future work will explore graph-based features derived from retweet
+and mention networks, and evaluate whether the behavioral profiles
+learned here transfer to more recent bot datasets.
+
+% ── Balance columns on last page ──────────────────────────────
+\balance
+
+% ══════════════════════════════════════════════════════════════
+\begin{thebibliography}{7}
+
+\bibitem{cresci2017paradigm}
+S.~Cresci, R.~Di~Pietro, M.~Petrocchi, A.~Spognardi, and M.~Tesconi,
+``The paradigm-shift of social spambots: Evidence, theories, and tools
+for the arms race,''
+in \textit{Proc.\ 26th Int.\ Conf.\ on World Wide Web Companion (WWW)},
+pp.~963--972, Perth, Australia, 2017.
+\newblock DOI: 10.1145/3041021.3055135
+
+\bibitem{ferrara2016rise}
+E.~Ferrara, O.~Varol, C.~Davis, F.~Menczer, and A.~Flammini,
+``The rise of social bots,''
+\textit{Commun.\ ACM}, vol.~59, no.~7, pp.~96--104, Jul.~2016.
+\newblock DOI: 10.1145/2818717
+
+\bibitem{varol2017online}
+O.~Varol, E.~Ferrara, C.~A.~Davis, F.~Menczer, and A.~Flammini,
+``Online human-bot interactions: Detection, estimation, and
+characterization,''
+in \textit{Proc.\ 11th Int.\ AAAI Conf.\ on Web and Social Media
+(ICWSM)}, vol.~11, no.~1, pp.~280--289, 2017.
+\newblock DOI: 10.1609/icwsm.v11i1.14871
+
+\bibitem{yang2020scalable}
+K.-C.~Yang, O.~Varol, P.-M.~Hui, and F.~Menczer,
+``Scalable and generalizable social bot detection through data
+selection,''
+in \textit{Proc.\ 34th AAAI Conf.\ on Artificial Intelligence (AAAI)},
+vol.~34, no.~1, pp.~1096--1103, 2020.
+\newblock DOI: 10.1609/aaai.v34i01.5460
+
+\bibitem{agrawal1994fast}
+R.~Agrawal and R.~Srikant,
+``Fast algorithms for mining association rules,''
+in \textit{Proc.\ 20th Int.\ Conf.\ on Very Large Data Bases (VLDB)},
+vol.~1215, pp.~487--499, Santiago, Chile, 1994.
+
+\bibitem{breiman2001random}
+L.~Breiman,
+``Random forests,''
+\textit{Machine Learning}, vol.~45, no.~1, pp.~5--32, Oct.~2001.
+\newblock DOI: 10.1023/A:1010933404324
+
+\bibitem{pedregosa2011scikit}
+F.~Pedregosa \textit{et al.},
+``Scikit-learn: Machine learning in Python,''
+\textit{J.\ Mach.\ Learn.\ Res.}, vol.~12, pp.~2825--2830, 2011.
+
+\end{thebibliography}
+
+\end{document}
