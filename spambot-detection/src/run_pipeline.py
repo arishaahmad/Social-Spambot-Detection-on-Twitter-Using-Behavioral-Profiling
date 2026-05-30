@@ -24,7 +24,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from . import EXTRA_SEEDS, PROCESSED_DIR, RANDOM_SEED
+from . import CLASSIFY_DIR, EDA_DIR, EXTRA_SEEDS, PROCESSED_DIR, RANDOM_SEED
 from .arm import run_arm_phase
 from .classify import run_classification_phase, run_multi_seed
 from .cluster import run_clustering_phase
@@ -59,14 +59,36 @@ def phase_1_eda() -> pd.DataFrame:
     df = build_dataset(save=True)
     print(f"Total rows: {len(df):,}")
     print(f"Columns:    {list(df.columns)}")
+
+    # class distribution
+    class_counts = df["class"].value_counts().rename_axis("class").reset_index(name="count")
+    class_counts["pct"] = (class_counts["count"] / len(df) * 100).round(2)
+    class_counts.to_csv(EDA_DIR / "class_distribution.csv", index=False)
     print("\nClass counts:")
     print(df["class"].value_counts().to_string())
+
+    # missing values
     missing = df.isna().sum()
+    missing_df = missing.rename_axis("feature").reset_index(name="missing_count")
+    missing_df["missing_pct"] = (missing_df["missing_count"] / len(df) * 100).round(2)
+    missing_df.to_csv(EDA_DIR / "missing_values.csv", index=False)
     if missing.any():
         print("\nMissing per column:")
         print(missing[missing > 0].to_string())
     else:
         print("\nNo missing values.")
+
+    # feature statistics
+    numeric_cols = df.select_dtypes(include="number").columns.tolist()
+    df[numeric_cols].describe().T.to_csv(EDA_DIR / "feature_stats.csv")
+
+    # per-class feature means
+    df.groupby("class")[numeric_cols].mean().T.to_csv(EDA_DIR / "feature_means_by_class.csv")
+
+    # correlation matrix
+    df[numeric_cols].corr().to_csv(EDA_DIR / "correlation_matrix.csv")
+
+    print(f"\nEDA artifacts saved to {EDA_DIR}.")
     return df
 
 
